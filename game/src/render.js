@@ -1,220 +1,202 @@
-// render.js — DOM rendering for every screen: title, the dense duel table
-// (both hands, three lanes, intent, HUD), win flourish and loss screen.
+// Gavel & Gold — every screen as DOM: the dense auction table (both hands
+// face-up, lot centre stage, bid panel, collections, next-lot queue),
+// title overlay and the final reckoning. Numbers are big on purpose:
+// the whole game must read at thumbnail size.
 
-import { SUITS, suitSvg } from "./cards.js";
-import { LANE_NAMES, effectivePower, suitAdvantage } from "./state.js";
-import { intentSummary } from "./ai.js";
+import { SET_BONUS, SPECIALS, cardLabel, iconSvg } from "./cards.js";
+import {
+  TOTAL_LOTS, canPlay, collectionValue, currentLot, scoreOf, setCounts,
+} from "./state.js";
 
-export function renderApp(root, state, handlers) {
-  if (state.screen === "title") root.innerHTML = titleScreen();
-  else if (state.screen === "win") root.innerHTML = endScreen(state, true);
-  else if (state.screen === "loss") root.innerHTML = endScreen(state, false);
-  else root.innerHTML = tableScreen(state);
-  bindClicks(root, handlers);
-  spawnFloaters(root, state);
-  if (state.screen === "win") spawnConfetti(root);
+const GAVEL = `<svg class="gavel" viewBox="0 0 100 100" aria-hidden="true">
+  <g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round">
+    <path d="M30 22 L58 50"/><path d="M18 34 L34 18"/><path d="M26 42 L42 26"/>
+    <path d="M52 44 L68 60"/><path d="M58 62 L44 76"/>
+    <path d="M16 90 H84"/><path d="M28 82 H72"/>
+  </g></svg>`;
+
+function coinDisc(amount, cls = "") {
+  return `<span class="coins ${cls}"><span class="coin-face">G</span>${amount}</span>`;
 }
 
-function bindClicks(root, handlers) {
-  root.querySelectorAll("[data-action]").forEach((el) => {
-    el.addEventListener("click", () => handlers.onAction(el.dataset.action, el.dataset));
+function collectionChips(state, who) {
+  const items = state[who].collection.map((i) => {
+    const lot = state.lots[i];
+    return `<span class="chip" title="${lot.name}">${iconSvg(lot.icon)}<b>${lot.trueVal}</b><small>${lot.set}</small></span>`;
   });
+  return items.length ? items.join("") : `<span class="chip empty">no lots yet</span>`;
 }
 
-function spawnFloaters(root, state) {
-  for (const floater of state.floaters.splice(0)) {
-    const host = root.querySelector(floater.side === "warden" ? ".warden-life" : ".player-life");
-    if (!host) continue;
-    const tag = document.createElement("span");
-    tag.className = `floater floater-${floater.kind}`;
-    tag.textContent = floater.text;
-    host.appendChild(tag);
-    host.classList.add("shake");
-    setTimeout(() => tag.remove(), 1600);
+function setProgress(state, who) {
+  const counts = setCounts(state, who);
+  const lot = state.round < TOTAL_LOTS ? currentLot(state) : null;
+  return Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([set, n]) => {
+      const live = lot && lot.set === set && n === 2;
+      const done = n >= 3;
+      const label = done ? `${set} SET COMPLETE +${SET_BONUS}`
+        : `${set} SET ${n}/3${live ? ` — win this lot for +${SET_BONUS}` : ""}`;
+      return `<span class="set-tag ${done ? "done" : live ? "live" : ""}">${label}</span>`;
+    }).join("");
+}
+
+function bidCard(state, card, index, owner) {
+  const special = card.kind !== "bid";
+  const face = special
+    ? `<span class="card-kind">${SPECIALS[card.kind].label}</span>
+       <span class="card-tag">${SPECIALS[card.kind].tag}</span>
+       <span class="card-text">${SPECIALS[card.kind].text}</span>`
+    : `<span class="card-value">${card.value}</span><span class="card-tag">BID</span>`;
+  if (owner === "vex") {
+    return `<div class="card vex-card ${special ? "special" : ""}">${face}</div>`;
   }
+  const check = canPlay(state, card);
+  return `<button class="card your-card ${special ? "special" : ""} ${check.ok ? "playable" : "blocked"}"
+    data-action="play" data-index="${index}" ${check.ok ? "" : "disabled"}
+    title="${check.ok ? "Play this card" : check.reason}">
+    ${face}<span class="key-hint">${index + 1}</span>
+    ${check.ok ? "" : `<span class="blocked-why">${check.reason}</span>`}
+  </button>`;
 }
 
-function spawnConfetti(root) {
-  const stage = root.querySelector(".end-screen");
-  if (!stage || stage.dataset.confetti) return;
-  stage.dataset.confetti = "1";
-  const colours = ["#ff7a1a", "#1ea7ff", "#35d461", "#ffc21c", "#ffffff"];
-  for (let i = 0; i < 90; i++) {
-    const piece = document.createElement("i");
-    piece.className = "confetti";
-    piece.style.left = `${(i * 37) % 100}%`;
-    piece.style.background = colours[i % colours.length];
-    piece.style.animationDelay = `${(i % 18) * 0.14}s`;
-    piece.style.transform = `rotate(${(i * 53) % 360}deg)`;
-    stage.appendChild(piece);
-  }
+function lotCard(state) {
+  // After the final lot the end overlay covers the table; keep showing
+  // the last lot underneath instead of reading past the catalogue.
+  const lot = state.lots[Math.min(state.round, TOTAL_LOTS - 1)];
+  const mine = setCounts(state, "you")[lot.set] || 0;
+  const hers = setCounts(state, "vex")[lot.set] || 0;
+  const setNote = mine === 2 ? `YOUR ${lot.set} SET 2/3 = +${SET_BONUS} BONUS`
+    : hers === 2 ? `VEX ${lot.set} SET 2/3 — BLOCK HER`
+    : `${lot.set} SET · collect 3 for +${SET_BONUS}`;
+  const value = state.appraised
+    ? `<div class="lot-value appraised"><small>TRUE VALUE</small>${lot.trueVal}</div>`
+    : `<div class="lot-value"><small>ESTIMATED VALUE</small>${lot.est}</div>`;
+  return `<div class="lot-card">
+    <div class="lot-head">LOT ${Math.min(state.round + 1, TOTAL_LOTS)} OF ${TOTAL_LOTS}</div>
+    ${iconSvg(lot.icon, "lot-icon")}
+    <div class="lot-name">${lot.name}</div>
+    ${value}
+    <div class="lot-set">${setNote}</div>
+  </div>`;
 }
 
-// One readable card face: cost gem top-left, huge power, suit shape large,
-// name and short ability text. Used for hand, lanes and intent alike.
-export function cardFace(card, options = {}) {
-  const suit = SUITS[card.suit];
-  const power = options.power ?? card.power + (card.bonus || 0);
-  const classes = ["card", `suit-${card.suit}`, options.extra || ""].join(" ");
-  const bonus = card.bonus ? `<span class="bonus">+${card.bonus}</span>` : "";
-  const advantage = options.advantage ? `<span class="advantage">SUIT +1</span>` : "";
-  const powerBlock = card.kind === "creature"
-    ? `<div class="card-power"><span class="power-number">${power}</span>${bonus}<span class="power-label">POWER</span></div>`
-    : `<div class="card-power spell-power"><span class="power-number">${card.amount}</span><span class="power-label">${spellLabel(card)}</span></div>`;
-  return `<article class="${classes}" ${options.attrs || ""} style="--suit:${suit.color};--suit-dark:${suit.dark}">
-    <span class="cost-gem" title="Energy cost">${card.cost}</span>
-    <span class="card-suit-name">${suit.name.toUpperCase()}</span>
-    <div class="card-art">${suitSvg(card.suit, options.artSize || 52)}</div>
-    <h3 class="card-name">${card.name}</h3>
-    ${powerBlock}
-    <p class="card-text">${card.text}</p>
-    ${advantage}
-  </article>`;
+function bidPanel(state) {
+  const { bid, phase } = state;
+  let headline;
+  if (phase === "sold") headline = `<div class="bid-who sold-word">SOLD</div>`;
+  else if (bid.by === "vex") headline = `<div class="bid-who vex">MADAME VEX BIDS</div><div class="bid-amount">${bid.amount}</div>`;
+  else if (bid.by === "you") headline = `<div class="bid-who you">YOU LEAD AT</div><div class="bid-amount">${bid.amount}</div>`;
+  else headline = `<div class="bid-who">NO BID YET</div><div class="bid-amount">0</div>`;
+  const sub = phase === "vex-thinking" ? "Vex is deciding…"
+    : phase === "sold" ? "the gavel has fallen"
+    : bid.by === "vex" ? "beat it, bluff it, snipe it — or fold"
+    : "name your price";
+  return `<div class="bid-panel ${phase === "sold" ? "slammed" : ""}">
+    ${GAVEL}${headline}<div class="bid-sub">${sub}</div>
+  </div>`;
 }
 
-function spellLabel(card) {
-  return { burn: "DAMAGE", heal: "HEAL", draw: "DRAW", shield: "SHIELD", surge: "LANE +PWR" }[card.ability] || "SPELL";
+function nextQueue(state) {
+  const upcoming = state.lots.slice(state.round + 1, state.round + 4);
+  if (!upcoming.length) return `<div class="queue"><div class="queue-head">FINAL LOT</div></div>`;
+  const rows = upcoming.map((lot) =>
+    `<div class="queue-row">${iconSvg(lot.icon)}<span>${lot.name}</span><b>EST ${lot.est}</b><small>${lot.set}</small></div>`);
+  return `<div class="queue"><div class="queue-head">NEXT LOTS</div>${rows.join("")}</div>`;
 }
 
-function cardBack(index) {
-  return `<div class="card card-back" style="--deal:${index}"><span class="back-flame">${suitSvg("ember", 34)}</span><span>WARDEN</span></div>`;
+function banner(state) {
+  if (!state.banner) return `<div class="banner idle">Eight lots. Forty coins. One rival who overpays for crowns.</div>`;
+  return `<div class="banner ${state.banner.tone}">${state.banner.text}</div>`;
 }
 
-function energyPips(side) {
-  let pips = "";
-  for (let i = 0; i < side.maxEnergy; i++) {
-    pips += `<i class="pip ${i < side.energy ? "pip-on" : "pip-off"}"></i>`;
-  }
-  return `<span class="energy-pips" title="Energy">${pips}</span>`;
-}
-
-function lifeBlock(side, label, cls) {
-  const shield = side.shield ? `<span class="shield-badge">SHIELD ${side.shield}</span>` : "";
-  return `<div class="life-block ${cls}"><span class="life-label">${label}</span>
-    <span class="life-number">${side.life}</span><span class="life-heart">LIFE</span>${shield}</div>`;
-}
-
-function laneColumn(state, index) {
-  const lane = state.lanes[index];
-  const wardenCard = lane.warden
-    ? cardFace(lane.warden, { extra: "lane-card foe", power: effectivePower(lane.warden, lane.player), advantage: suitAdvantage(lane.warden, lane.player), artSize: 40 })
-    : `<div class="lane-slot empty-slot">WARDEN<br>EMPTY</div>`;
-  const playerCard = lane.player
-    ? cardFace(lane.player, { extra: "lane-card mine", power: effectivePower(lane.player, lane.warden), advantage: suitAdvantage(lane.player, lane.warden), artSize: 40 })
-    : `<div class="lane-slot empty-slot ${state.selected >= 0 ? "slot-ready" : ""}" data-action="lane" data-lane="${index}">PLAY HERE<br><kbd>${"QWE"[index]}</kbd></div>`;
-  const clash = lane.player && lane.warden
-    ? `<span class="clash-score">${effectivePower(lane.warden, lane.player)} vs ${effectivePower(lane.player, lane.warden)}</span>`
-    : `<span class="clash-score clash-idle">VS</span>`;
-  return `<section class="lane" aria-label="${LANE_NAMES[index]}">
-    <div class="lane-side">${wardenCard}</div>
-    <div class="lane-mid"><span class="lane-name">${LANE_NAMES[index].toUpperCase()}</span>${clash}</div>
-    <div class="lane-side">${playerCard}</div>
+function playerPanel(state, who) {
+  const isYou = who === "you";
+  const name = isYou ? "YOU" : "MADAME VEX";
+  const hand = state[who].hand.map((card, i) => bidCard(state, card, i, who)).join("");
+  return `<section class="panel ${who}-panel">
+    <div class="panel-head">
+      <span class="panel-name ${who}">${name}</span>
+      ${coinDisc(state[who].coins)}
+      <span class="score">SCORE <b>${scoreOf(state, who)}</b></span>
+      <span class="goods">collection ${collectionValue(state, who)} · deck ${state[who].deck.length}</span>
+      ${setProgress(state, who)}
+    </div>
+    <div class="collection">${collectionChips(state, who)}</div>
+    <div class="hand ${who}-hand">${hand}</div>
   </section>`;
 }
 
-function handRow(state) {
-  return state.player.hand.map((card, index) => {
-    const affordable = card.cost <= state.player.energy;
-    const selected = state.selected === index;
-    return cardFace(card, {
-      extra: `hand-card ${selected ? "card-selected" : ""} ${affordable ? "" : "card-dim"}`,
-      attrs: `data-action="hand" data-index="${index}" style="--deal:${index};--suit:${SUITS[card.suit].color};--suit-dark:${SUITS[card.suit].dark}"`,
-      artSize: 46,
-    }).replace("</article>", `<span class="hand-key">${index + 1}</span></article>`);
-  }).join("");
-}
-
-function intentRow(state) {
-  if (!state.intent.length) return `<div class="intent-empty">Warden intent: gathering strength</div>`;
-  return state.intent.map(({ card, lane }) => `
-    <div class="intent-card-wrap">
-      ${cardFace(card, { extra: "intent-card", artSize: 34 })}
-      <span class="intent-tag">${lane === -1 ? "CASTS NEXT" : `→ LANE ${lane + 1} NEXT`}</span>
-    </div>`).join("");
-}
-
-export function tableScreen(state) {
-  const banner = state.banner ? `<div class="combo-banner">${state.banner}</div>` : "";
-  return `<main class="table">
-    <header class="hud">
-      <span class="hud-title">EMBERFALL DUEL</span>
-      <span class="hud-round">ROUND ${state.round}</span>
-      <span class="hud-legend">${suitSvg("ember", 18)} Ember &gt; ${suitSvg("thorn", 18)} Thorn &gt; ${suitSvg("tide", 18)} Tide &gt; ${suitSvg("ember", 18)} Ember · suit win +1 · 2nd same suit = KINDLE +2</span>
-      <span class="hud-score">SCORE ${state.stats.damageDealt * 10 + state.stats.clashesWon * 25}</span>
+function table(state) {
+  const youScore = scoreOf(state, "you");
+  const vexScore = scoreOf(state, "vex");
+  return `<div class="table">
+    <header class="topbar">
+      <div class="logo">GAVEL <span>&amp;</span> GOLD</div>
+      <div class="round-pill">ROUND ${Math.min(state.round + 1, TOTAL_LOTS)}/${TOTAL_LOTS}</div>
+      <div class="scoreboard"><span class="you">YOU ${youScore}</span><span class="dash">—</span><span class="vex">${vexScore} VEX</span></div>
     </header>
-    ${banner}
-    <section class="warden-row">
-      ${lifeBlock(state.warden, "THE WARDEN", "warden-life")}
-      <div class="warden-hand" aria-label="Warden hand">${state.warden.hand.map((_, i) => cardBack(i)).join("")}
-        <span class="pile-counts">Deck ${state.warden.deck.length} · Discard ${state.warden.discard.length}</span></div>
-      <div class="intent-box"><span class="intent-title">WARDEN INTENT — COUNTER IT</span>
-        <div class="intent-cards">${intentRow(state)}</div></div>
+    ${playerPanel(state, "vex")}
+    ${banner(state)}
+    <section class="stage">
+      ${lotCard(state)}
+      <div class="stage-side">${bidPanel(state)}${nextQueue(state)}</div>
     </section>
-    <section class="lanes">${[0, 1, 2].map((i) => laneColumn(state, i)).join("")}</section>
-    <section class="player-row">
-      ${lifeBlock(state.player, "YOU", "player-life")}
-      <div class="player-controls">
-        <span class="energy-label">ENERGY ${state.player.energy}/${state.player.maxEnergy}</span>
-        ${energyPips(state.player)}
-        <button class="end-turn" data-action="end-turn">END TURN — CLASH <kbd>Enter</kbd></button>
-        <span class="pile-counts">Deck ${state.player.deck.length} · Discard ${state.player.discard.length}</span>
-      </div>
-      <p class="log-line">${state.log}</p>
-    </section>
-    <section class="hand" aria-label="Your hand">${handRow(state)}</section>
-    <footer class="controls-hint">Click a card, then a lane — or keys <kbd>1–5</kbd> select · <kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd> lane · <kbd>Enter</kbd> end turn · <kbd>R</kbd> restart · Spells cast on click</footer>
-  </main>`;
+    ${playerPanel(state, "you")}
+    <footer class="controls">
+      <button class="fold-btn" data-action="fold" ${state.phase === "your-move" ? "" : "disabled"}>FOLD LOT <kbd>F</kbd></button>
+      <span class="hint">click a card or press <kbd>1</kbd>–<kbd>5</kbd> · number = your bid · <kbd>R</kbd> restart</span>
+    </footer>
+  </div>`;
 }
 
-export function titleScreen() {
-  const showcase = ["ember-phoenix", "abyss-serpent", "briar-golem", "nova-herald"];
-  return `<main class="title-screen">
-    <p class="title-kicker">A THREE-LANE CARD DUEL</p>
-    <h1 class="title-logo">EMBERFALL<br><span>DUEL</span></h1>
-    <p class="title-sub">Outplay the Warden across three lanes. Its next move is always face-up — read it, counter it, kindle your suits.</p>
-    <div class="title-cards">${showcase.map((id, i) => titleCard(id, i)).join("")}</div>
-    <button class="start-button" data-action="start">START DUEL <kbd>Enter</kbd></button>
-    <div class="title-rules">
-      <span>${suitSvg("ember", 22)} Ember beats Thorn</span>
-      <span>${suitSvg("thorn", 22)} Thorn beats Tide</span>
-      <span>${suitSvg("tide", 22)} Tide beats Ember</span>
-      <span>${suitSvg("star", 22)} Star empowers all</span>
-      <span>2nd card of a suit = <b>KINDLE +2</b></span>
-      <span>Life 20 vs 20 · excess power spills</span>
+function titleOverlay() {
+  return `<div class="overlay">
+    <div class="overlay-card">
+      <div class="overlay-kicker">THE MIDNIGHT AUCTION</div>
+      <h1>GAVEL <span>&amp;</span> GOLD</h1>
+      <p class="overlay-sub">Eight lots. Forty coins each. Madame Vex bids against you —
+      and she cannot resist a crown.</p>
+      <ul class="rules">
+        <li><b>Number card = your bid.</b> Beat her price or fold the lot.</li>
+        <li><b>Score = coins + collection value.</b> Three of a set: <b>+${SET_BONUS}</b>.</li>
+        <li><b>BLUFF</b> +5 fake · <b>SNIPER</b> steals at +2 · <b>FOLD</b> pays +2 · <b>APPRAISE</b> reveals truth.</li>
+        <li>Estimates lie. Overpay and the banner will say so.</li>
+      </ul>
+      <button class="start-btn" data-action="start">ENTER THE AUCTION</button>
+      <div class="overlay-keys">click / <kbd>1</kbd>–<kbd>5</kbd> bid · <kbd>F</kbd> fold · <kbd>R</kbd> restart</div>
     </div>
-  </main>`;
+  </div>`;
 }
 
-function titleCard(id, index) {
-  const names = {
-    "ember-phoenix": ["Ember Phoenix", "ember", 5, 7, "Returns as fire and feathers."],
-    "abyss-serpent": ["Abyss Serpent", "tide", 5, 8, "It was never really asleep."],
-    "briar-golem": ["Briar Golem", "thorn", 3, 5, "A hedge that decided to walk."],
-    "nova-herald": ["Nova Herald", "star", 6, 9, "The sky sends its regards."],
-  }[id];
-  return cardFace(
-    { name: names[0], suit: names[1], cost: names[2], power: names[3], kind: "creature", text: names[4], bonus: 0 },
-    { extra: "title-card", attrs: `style="--deal:${index};--suit:${SUITS[names[1]].color};--suit-dark:${SUITS[names[1]].dark}"`, artSize: 54 },
-  );
-}
-
-export function endScreen(state, won) {
-  const s = state.stats;
-  return `<main class="end-screen ${won ? "end-win" : "end-loss"}">
-    <p class="title-kicker">${won ? "THE LANES ARE YOURS" : "THE WARDEN KEEPS THE GATE"}</p>
-    <h1 class="end-logo">${won ? "VICTORY!" : "DEFEAT"}</h1>
-    <p class="end-sub">${won
-      ? `The Warden falls in round ${state.round}. Ember, tide and thorn bow to you.`
-      : `Your life reaches 0 in round ${state.round}. The Warden still holds ${state.warden.life} life.`}</p>
-    <div class="end-stats">
-      <span><b>${state.player.life}</b> your life</span>
-      <span><b>${state.warden.life}</b> Warden life</span>
-      <span><b>${s.clashesWon}</b> lanes won</span>
-      <span><b>${s.kindles}</b> kindles</span>
-      <span><b>${s.damageDealt}</b> damage dealt</span>
-      <span><b>${s.played}</b> cards played</span>
+function endOverlay(state) {
+  const youScore = scoreOf(state, "you");
+  const vexScore = scoreOf(state, "vex");
+  const won = state.winner === "you";
+  const draw = state.winner === "draw";
+  const headline = draw ? "DEAD HEAT" : won ? "YOU WIN THE NIGHT" : "MADAME VEX WINS";
+  const sub = draw ? "Same score. The auctioneer keeps the gavel warm."
+    : won ? "You outbid, out-bluffed and outlasted her. The crown is yours."
+    : "She takes the room — and the crown. Bid colder next time.";
+  const ledger = state.lots.map((lot) => {
+    const who = lot.soldTo === "you" ? "YOU" : lot.soldTo === "vex" ? "VEX" : "—";
+    const diff = lot.soldTo === "none" ? "" : ` (${lot.trueVal - lot.price >= 0 ? "+" : ""}${lot.trueVal - lot.price})`;
+    return `<div class="ledger-row ${lot.soldTo}">${iconSvg(lot.icon)}<span>${lot.name}</span><b>${who} ${lot.price ?? 0}</b><small>value ${lot.trueVal}${diff}</small></div>`;
+  }).join("");
+  return `<div class="overlay">
+    <div class="overlay-card end-card">
+      <div class="overlay-kicker">FINAL RECKONING</div>
+      <h1 class="${won ? "win" : "loss"}">${headline}</h1>
+      <div class="final-score"><span class="you">YOU ${youScore}</span><span class="dash">—</span><span class="vex">${vexScore} VEX</span></div>
+      <p class="overlay-sub">${sub}</p>
+      <div class="ledger">${ledger}</div>
+      <button class="start-btn" data-action="restart">AUCTION AGAIN <kbd>R</kbd></button>
     </div>
-    <button class="start-button" data-action="restart">PLAY AGAIN <kbd>R</kbd></button>
-    <p class="controls-hint">Final score ${s.damageDealt * 10 + s.clashesWon * 25 + (won ? 200 : 0)}</p>
-  </main>`;
+  </div>`;
+}
+
+export function renderApp(root, state) {
+  const overlay = state.screen === "title" ? titleOverlay()
+    : state.screen === "end" ? endOverlay(state) : "";
+  root.innerHTML = table(state) + overlay;
 }

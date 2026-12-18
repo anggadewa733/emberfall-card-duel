@@ -1,4 +1,4 @@
-# Emberfall Duel — a three-lane card game
+# Gavel & Gold — Midnight Auction Duel
 
 [![make.fun · best-card-game-20261218-0000](https://make.fun/badge/best-card-game-20261218-0000.svg)](https://make.fun/bounty/best-card-game-20261218-0000?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
 [![rank](https://make.fun/badge/best-card-game-20261218-0000/anggadewa733/emberfall-card-duel/rank.svg)](https://make.fun/bounty/best-card-game-20261218-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
@@ -6,28 +6,29 @@
 
 Entered in the [make.fun best card game bounty](https://make.fun/bounty/best-card-game-20261218-0000).
 
-A complete, original card battler that runs in the browser from its own
-files. You and the Warden each hold 20 life across three lanes. The
-Warden's next plays are always face-up as telegraphed intent — read them,
-counter them, and kindle your suits.
+A complete, original auction-duel card game that runs in the browser from
+its own files. Eight lots go under the hammer at a midnight auction. You
+and Madame Vex each hold 40 coins and five bid cards — her hand is face-up,
+so the only secret is how much she wants the crown.
 
-![Mid-duel table: both hands, three filled lanes, Warden intent face-up](screenshots/1-cover.jpg)
+![Mid-auction: Crown of Embers on the block, Vex bidding 12, both hands face-up](screenshots/1-cover.jpg)
 
 ## How to play
 
-- **Four suits, told by colour and shape:** Ember (orange triangle) beats
-  Thorn (green diamond), Thorn beats Tide (blue drop), Tide beats Ember;
-  Star (gold star) empowers every lane. A suit win is +1 power.
-- **Kindle combo:** the second card of the same suit you play in a turn
-  gains +2 power, announced with a banner.
-- **Lanes clash** when you end the turn: power against power, and the
-  excess spills into life. Unopposed creatures strike life directly.
-- **Spells** burn, heal, draw, shield and surge. Energy grows from 3 to 8.
-- **Counter the intent:** the Warden shows exactly which cards it will
-  play next, and into which lane, before you commit.
-- **Controls:** click a card then a lane, or keys `1`–`5` select,
-  `Q`/`W`/`E` choose a lane, `Enter` ends the turn, `R` restarts.
-  Spells cast on click.
+- **A number card is your bid.** Vex opens every lot; play a bigger number
+  to lead, or fold and let her pay. She raises, bluffs, snipes or folds
+  back — she overpays for ROYAL lots and blocks your set completions.
+- **Score = coins + collection value**, shown at all times. Completing a
+  set of three (ROYAL, GEM, SEA, TIME) adds **+10**.
+- **Estimates lie.** The lot card shows an estimated value; the true value
+  is revealed when the gavel falls — `SOLD to YOU for 9 — value 14 ·
+  PROFIT +5`, or the overpay trap, `OVERPAID -7`.
+- **Special cards:** **BLUFF** jumps your bid +5 fake (win and you pay 5
+  less; get called and lose 3 coins), **SNIPER** steals the lot instantly
+  for current bid +2, **FOLD** walks away with +2 coins and 2 cards,
+  **APPRAISE** reveals the true value for free.
+- **Controls:** click a card or press `1`–`5`, `F` folds the lot,
+  `Enter` starts, `R` restarts. After eight lots the richer collector wins.
 
 ![Title screen](screenshots/2-title.jpg)
 ![Victory screen](screenshots/3-win.jpg)
@@ -38,12 +39,14 @@ counter them, and kindle your suits.
 No build step and no network: open `game/index.html` in a desktop
 browser, or serve the folder with any static server. All art is original
 inline SVG; sound is synthesized with WebAudio. There are no image,
-font or audio assets.
+font or audio assets. Add `?seed=N` for a reproducible auction,
+`?shot=cover|title|win|loss&seed=1` for the screenshot states, or
+`?test=1` to watch a greedy auto-player finish a whole game.
 
-Source is split one job per file under `game/src/`: `cards.js` (suits and
-deck definitions), `state.js` (rules and clashes), `ai.js` (the Warden's
-telegraphed intent), `render.js` (every screen), `audio.js` (bleeps),
-`input.js` (keyboard) and `main.js` (the turn loop).
+Source is split one job per file under `game/src/`: `cards.js` (lots, bid
+cards, icons), `state.js` (auction rules and scoring), `ai.js` (Madame
+Vex's bidding personality), `render.js` (every screen), `audio.js`
+(gavel, coins, bleeps), `input.js` (keyboard) and `main.js` (the loop).
 
 ## Hand-in program
 
@@ -58,4 +61,4 @@ MAKEFUN_OUTPUT_DIR=/tmp/card-out node main.ts
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see `LICENSE`.

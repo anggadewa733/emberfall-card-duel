@@ -1,77 +1,105 @@
-// ai.js — the Warden: telegraphed intent the player can read and counter.
-// At the start of each player turn the Warden shows exactly which cards it
-// will play (and into which lane) after the clash. No hidden tricks.
+// Gavel & Gold — Madame Vex, the rival bidder. Her hand is face-up, so
+// her personality is the hidden part: she overpays for ROYAL lots, blocks
+// your set completions, snipes when you creep near her ceiling, and folds
+// the moment the price passes what the lot is worth to her.
 
-import { SUITS } from "./cards.js";
-import { effectivePower, energyForRound, resolveSpell } from "./state.js";
+import {
+  BLUFF_BONUS, SNIPER_MARKUP, applyBid, currentLot, settleLot, setCounts,
+} from "./state.js";
 
-// Choose the Warden's next plays within its energy, preferring lanes where
-// it currently loses and suits that beat the player's lane card.
-export function planWardenIntent(state) {
-  const budget = energyForRound(state.round);
-  const hand = [...state.warden.hand].sort((a, b) => b.power - a.power);
-  const intent = [];
-  let spent = 0;
-  const takenLanes = new Set();
-  for (const card of hand) {
-    if (spent + card.cost > budget) continue;
-    if (card.kind === "spell") {
-      if (intent.length < 2) { intent.push({ card, lane: -1 }); spent += card.cost; }
-      continue;
-    }
-    const lane = bestLaneFor(state, card, takenLanes);
-    if (lane === -1) continue;
-    takenLanes.add(lane);
-    intent.push({ card, lane });
-    spent += card.cost;
-    if (intent.length >= 2) break;
+// What the lot is worth to Vex. She never sees the true value — only the
+// estimate, her obsessions, and a little noise.
+export function vexCeiling(state) {
+  const lot = currentLot(state);
+  let value = state.vexAppraised ? lot.trueVal : lot.est;
+  const hers = setCounts(state, "vex")[lot.set] || 0;
+  const yours = setCounts(state, "you")[lot.set] || 0;
+  if (lot.set === "ROYAL") value *= 1.3;          // her famous weakness
+  if (hers === 2) value *= 1.35;                  // completing her set: +10
+  if (yours === 2) value *= 1.25;                 // blocking your set: spite
+  value *= 0.98 + state.rng() * 0.18;             // mood
+  return Math.max(0, Math.min(state.vex.coins, Math.floor(value)));
+}
+
+function takeCard(state, predicate) {
+  const idx = state.vex.hand.findIndex(predicate);
+  if (idx < 0) return null;
+  const [card] = state.vex.hand.splice(idx, 1);
+  if (state.vex.deck.length > 0) state.vex.hand.push(state.vex.deck.pop());
+  return card;
+}
+
+const smallestRaise = (state, floor, ceiling) => {
+  const options = state.vex.hand
+    .filter((c) => c.kind === "bid" && c.value > floor && c.value <= ceiling)
+    .sort((a, b) => a.value - b.value);
+  return options[0] || null;
+};
+
+// Vex opens every lot. Sometimes she passes and lets you name a price.
+export function vexOpen(state) {
+  const lot = currentLot(state);
+  // On pricey lots she sometimes burns an APPRAISE first and bids on truth.
+  if (lot.est >= 15 && state.rng() < 0.5 && takeCard(state, (c) => c.kind === "appraise")) {
+    state.vexAppraised = true;
   }
-  state.intent = intent;
-  return intent;
+  const ceiling = vexCeiling(state);
+  const floor = Math.max(3, Math.round(lot.est * 0.45));
+  const card = smallestRaise(state, floor - 1, ceiling);
+  if (card && state.rng() > 0.12) {
+    takeCard(state, (c) => c === card);
+    const events = applyBid(state, "vex", card.value);
+    events.push({ type: "bid", who: "vex", amount: card.value, opening: true });
+    return events;
+  }
+  const bluff = takeCard(state, (c) => c.kind === "bluff");
+  if (bluff && lot.est >= 13 && ceiling >= floor) {
+    const events = applyBid(state, "vex", floor + BLUFF_BONUS, true);
+    events.push({ type: "bluff", who: "vex", amount: floor + BLUFF_BONUS, opening: true });
+    return events;
+  }
+  state.banner = { tone: "pass", text: "MADAME VEX PASSES — the opening bid is yours." };
+  return [{ type: "pass", who: "vex" }];
 }
 
-function bestLaneFor(state, card, takenLanes) {
-  let best = -1;
-  let bestScore = -Infinity;
-  state.lanes.forEach((lane, index) => {
-    if (takenLanes.has(index)) return;
-    let score = card.power;
-    if (lane.player && SUITS[card.suit].beats === lane.player.suit) score += 3;
-    if (!lane.player) score += 2; // unopposed strike next clash
-    if (lane.player && effectivePower(card, lane.player) > effectivePower(lane.player, card)) score += 2;
-    if (score > bestScore) { bestScore = score; best = index; }
-  });
-  return best;
-}
+// Vex answers your leading bid: raise, bluff, snipe, or fold.
+export function vexRespond(state) {
+  const ceiling = vexCeiling(state);
+  const shown = state.bid.amount;
 
-export function intentSummary(state) {
-  if (!state.intent.length) return "The Warden gathers strength — no play telegraphed.";
-  return state.intent.map(({ card, lane }) =>
-    lane === -1
-      ? `Next: ${card.name} (${card.text})`
-      : `Next: ${card.name} ${card.power} into lane ${lane + 1}`,
-  ).join("  ·  ");
-}
-
-// After the clash, the Warden plays its telegraphed cards for real.
-export function executeWardenIntent(state) {
-  const played = [];
-  for (const { card, lane } of state.intent) {
-    const handIndex = state.warden.hand.findIndex((c) => c.uid === card.uid);
-    if (handIndex === -1) continue;
-    state.warden.hand.splice(handIndex, 1);
-    if (card.kind === "creature" && lane >= 0 && !state.lanes[lane].warden) {
-      card.justPlayed = true;
-      state.lanes[lane].warden = card;
-      played.push(`${card.name} takes lane ${lane + 1}`);
-    } else if (card.kind === "spell") {
-      resolveSpell(state, card, "warden");
-      state.warden.discard.push(card);
-      played.push(`${card.name} resolves`);
-    } else {
-      state.warden.discard.push(card);
+  // Snipe: you are close to her ceiling and she would rather end it now.
+  if (shown + SNIPER_MARKUP <= ceiling && shown >= ceiling - 4 && state.rng() < 0.6) {
+    const card = takeCard(state, (c) => c.kind === "sniper");
+    if (card) {
+      const price = shown + SNIPER_MARKUP;
+      const events = [{ type: "snipe", who: "vex", price }];
+      settleLot(state, "vex", events, price);
+      return events;
     }
   }
-  state.intent = [];
-  return played;
+
+  const card = smallestRaise(state, shown, ceiling);
+  if (card) {
+    takeCard(state, (c) => c === card);
+    const events = applyBid(state, "vex", card.value);
+    events.push({ type: "bid", who: "vex", amount: card.value });
+    state.phase = "your-move";
+    return events;
+  }
+
+  // No honest raise left: bluff over you if the fake price still scares.
+  if (shown + BLUFF_BONUS <= ceiling + BLUFF_BONUS && shown < ceiling + 3 && state.rng() < 0.7) {
+    const bluff = takeCard(state, (c) => c.kind === "bluff");
+    if (bluff) {
+      const events = applyBid(state, "vex", shown + BLUFF_BONUS, true);
+      events.push({ type: "bluff", who: "vex", amount: shown + BLUFF_BONUS });
+      state.phase = "your-move";
+      return events;
+    }
+  }
+
+  // Price passed her ceiling: she folds, gavel falls for you.
+  const events = [{ type: "fold", who: "vex" }];
+  settleLot(state, "you", events);
+  return events;
 }

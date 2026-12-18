@@ -1,4 +1,4 @@
-// Emberfall Duel — make.fun hand-in program (Node 22, standard library only).
+// Gavel & Gold — make.fun hand-in program (Node 22, standard library only).
 // Copies this repository's game/ and screenshots/ to the output directory
 // (/output in the grader, MAKEFUN_OUTPUT_DIR locally) and writes
 // dossier.json with buildDossier from the vendored make.fun library.
@@ -37,10 +37,10 @@ copyEntryTree();
 try {
   const dossier = buildDossier(outputDir, caps);
   writeFileSync(join(outputDir, "dossier.json"), dossier);
-  console.log(`Emberfall Duel: dossier.json written (${dossier.length} bytes)`);
+  console.log(`Gavel & Gold: dossier.json written (${dossier.length} bytes)`);
 } catch (error) {
   if (error instanceof DossierError) {
-    console.error(`Emberfall Duel: dossier refused — ${error.message}`);
+    console.error(`Gavel & Gold: dossier refused — ${error.message}`);
     process.exitCode = 1;
   } else {
     throw error;

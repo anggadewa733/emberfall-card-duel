@@ -1,258 +1,279 @@
-// state.js — Emberfall Duel game state and rules: turns, lanes, clashes,
-// Kindle combo, suit triangle, spells, shield, win and loss.
+// Gavel & Gold — auction rules: lots, bids, specials, settling, scoring.
+// Pure state transitions; Madame Vex lives in ai.js, pixels in render.js.
 
-import { CARD_LIBRARY, WARDEN_LIBRARY, SUITS, buildDeck, freshCard } from "./cards.js";
+import { LOT_POOL, SET_BONUS, SET_SIZE, bidDeck, makeRng, shuffled } from "./cards.js";
 
-export const LANE_NAMES = ["Ember Lane", "Tide Lane", "Thorn Lane"];
-export const START_LIFE = 20;
-export const MAX_ENERGY = 8;
+export const START_COINS = 40;
+export const HAND_SIZE = 5;
+export const TOTAL_LOTS = 8;
+export const BLUFF_BONUS = 5;   // fake coins a bluff adds to the shown bid
+export const BLUFF_PENALTY = 3; // coins lost when a bluff is called
+export const SNIPER_MARKUP = 2; // steal price = current bid + this
 
-export function seededRng(seed) {
-  let value = seed >>> 0 || 1;
-  return () => {
-    value = (value * 1664525 + 1013904223) >>> 0;
-    return value / 4294967296;
-  };
+function freshPlayer(rng) {
+  const deck = bidDeck(rng);
+  return { coins: START_COINS, deck, hand: deck.splice(0, HAND_SIZE), collection: [] };
+}
+
+export function drawUp(player, count = HAND_SIZE) {
+  while (player.hand.length < count && player.deck.length > 0) {
+    player.hand.push(player.deck.pop());
+  }
+}
+
+function drawCards(player, n) {
+  for (let i = 0; i < n && player.deck.length > 0; i++) player.hand.push(player.deck.pop());
+}
+
+// Eight lots: two complete sets to fight over, plus two spoilers.
+function dealLots(rng) {
+  const sets = shuffled([...new Set(LOT_POOL.map((l) => l.set))], rng);
+  const bySet = (s) => shuffled(LOT_POOL.filter((l) => l.set === s), rng);
+  const picked = [...bySet(sets[0]), ...bySet(sets[1]), ...bySet(sets[2]).slice(0, 2)];
+  return shuffled(picked, rng).map((lot) => {
+    const delta = Math.round((rng() + rng() - 1) * 4); // true value hides near estimate
+    return { ...lot, trueVal: Math.max(4, lot.est + delta), soldTo: null, price: null };
+  });
 }
 
 export function newGame(seed = 1) {
-  const rng = seededRng(seed);
-  const state = {
+  const rng = makeRng(seed);
+  return {
     screen: "title",
     seed,
-    round: 1,
-    phase: "player",
-    player: makeSide(buildDeck(CARD_LIBRARY, 2, rng)),
-    warden: makeSide(buildDeck(WARDEN_LIBRARY, 3, rng)),
-    lanes: [emptyLane(), emptyLane(), emptyLane()],
-    selected: -1,
-    suitsPlayedThisTurn: [],
-    banner: "",
-    log: "The Warden waits beyond the three lanes.",
-    floaters: [],
-    stats: { played: 0, kindles: 0, clashesWon: 0, damageDealt: 0, damageTaken: 0 },
-    intent: [],
-    rngState: seed,
+    rng,
+    lots: dealLots(rng),
+    round: 0,
+    you: freshPlayer(rng),
+    vex: freshPlayer(rng),
+    bid: { amount: 0, by: null, bluff: false },
+    phase: "your-move", // your-move | vex-thinking | sold | end
+    appraised: false,
+    banner: null,
+    log: [],
+    winner: null,
   };
-  drawCards(state, state.player, 5);
-  drawCards(state, state.warden, 5);
-  state.player.energy = energyForRound(1);
-  state.player.maxEnergy = energyForRound(1);
-  return state;
 }
 
-function makeSide(deck) {
-  return { life: START_LIFE, shield: 0, energy: 3, maxEnergy: 3, hand: [], deck, discard: [] };
+export function currentLot(state) {
+  return state.lots[state.round];
 }
 
-function emptyLane() {
-  return { player: null, warden: null };
-}
-
-export function energyForRound(round) {
-  return Math.min(MAX_ENERGY, 2 + round);
-}
-
-export function drawCards(state, side, count) {
-  for (let i = 0; i < count; i++) {
-    if (side.deck.length === 0 && side.discard.length > 0) {
-      side.deck = side.discard.splice(0).reverse();
-    }
-    const card = side.deck.pop();
-    if (card && side.hand.length < 7) side.hand.push(card);
-    else if (card) side.discard.push(card);
+export function setCounts(state, who) {
+  const counts = {};
+  for (const i of state[who].collection) {
+    const set = state.lots[i].set;
+    counts[set] = (counts[set] || 0) + 1;
   }
+  return counts;
 }
 
-export function effectivePower(card, opposingCard) {
-  if (!card) return 0;
-  let power = card.power + (card.bonus || 0);
-  if (opposingCard && SUITS[card.suit].beats === opposingCard.suit) power += 1;
-  return power;
+// Score is always on screen: coins in hand + true value of the collection
+// + 10 for each completed set of three.
+export function scoreOf(state, who) {
+  const player = state[who];
+  const goods = player.collection.reduce((sum, i) => sum + state.lots[i].trueVal, 0);
+  const sets = Object.values(setCounts(state, who))
+    .filter((n) => n >= SET_SIZE).length;
+  return player.coins + goods + sets * SET_BONUS;
 }
 
-export function suitAdvantage(card, opposingCard) {
-  return Boolean(card && opposingCard && SUITS[card.suit].beats === opposingCard.suit);
+export function collectionValue(state, who) {
+  return state[who].collection.reduce((sum, i) => sum + state.lots[i].trueVal, 0);
 }
 
-export function canAfford(state, handIndex) {
-  const card = state.player.hand[handIndex];
-  return Boolean(card && card.cost <= state.player.energy && state.phase === "player");
-}
+// --- bidding ---------------------------------------------------------------
 
-// Play a hand card: creatures need a free lane, spells resolve instantly.
-// Returns an event string for sound/animation, or null when illegal.
-export function playPlayerCard(state, handIndex, laneIndex) {
-  if (!canAfford(state, handIndex)) return null;
-  const card = state.player.hand[handIndex];
-  if (card.kind === "creature" && state.lanes[laneIndex].player) return null;
-  state.player.hand.splice(handIndex, 1);
-  state.player.energy -= card.cost;
-  state.selected = -1;
-  state.stats.played += 1;
-
-  const kindled = state.suitsPlayedThisTurn.includes(card.suit);
-  state.suitsPlayedThisTurn.push(card.suit);
-  if (kindled && card.kind === "creature") {
-    card.bonus += 2;
-    state.stats.kindles += 1;
-    state.banner = `KINDLE! Second ${SUITS[card.suit].name} card: +2 power`;
-  } else if (kindled) {
-    state.banner = `KINDLE! ${SUITS[card.suit].name} chain grows`;
-  } else {
-    state.banner = "";
-  }
-
-  if (card.kind === "creature") {
-    card.justPlayed = true;
-    state.lanes[laneIndex].player = card;
-    state.log = `You play ${card.name} (${effectivePower(card, state.lanes[laneIndex].warden)}) into ${LANE_NAMES[laneIndex]}.`;
-    return "play-creature";
-  }
-  resolveSpell(state, card, "player");
-  state.player.discard.push(card);
-  return "play-spell";
-}
-
-export function resolveSpell(state, card, caster) {
-  const self = caster === "player" ? state.player : state.warden;
-  const foe = caster === "player" ? state.warden : state.player;
-  if (card.ability === "burn") {
-    dealDamage(state, foe, card.amount, caster === "player" ? "warden" : "player");
-    state.log = `${card.name} burns for ${card.amount}.`;
-  } else if (card.ability === "heal") {
-    self.life = Math.min(START_LIFE + 5, self.life + card.amount);
-    addFloater(state, caster, `+${card.amount} LIFE`, "heal");
-    state.log = `${card.name} restores ${card.amount} life.`;
-  } else if (card.ability === "draw") {
-    drawCards(state, self, card.amount);
-    state.log = `${card.name}: draw ${card.amount}.`;
-  } else if (card.ability === "shield") {
-    self.shield += card.amount;
-    addFloater(state, caster, `+${card.amount} SHIELD`, "shield");
-    state.log = `${card.name} raises ${card.amount} shield.`;
-  } else if (card.ability === "surge") {
-    for (const lane of state.lanes) {
-      const mine = caster === "player" ? lane.player : lane.warden;
-      if (mine) mine.bonus += card.amount;
-    }
-    state.banner = `STARLIGHT SURGE: your lanes +${card.amount} power`;
-    state.log = `${card.name} empowers every lane you hold.`;
-  }
-  checkEnd(state);
-}
-
-export function dealDamage(state, side, amount, sideName) {
-  const blocked = Math.min(side.shield, amount);
-  side.shield -= blocked;
-  const through = amount - blocked;
-  side.life -= through;
-  addFloater(state, sideName, blocked ? `-${through} (${blocked} blocked)` : `-${through} LIFE`, "damage");
-  if (sideName === "warden") state.stats.damageDealt += through;
-  else state.stats.damageTaken += through;
-  checkEnd(state);
-  return through;
-}
-
-export function addFloater(state, side, text, kind) {
-  state.floaters.push({ side, text, kind, id: Math.random().toString(36).slice(2) });
-}
-
-// End of the player's turn: every occupied lane clashes, excess power
-// spills into life, both creatures then fall to discard.
-export function resolveClashes(state) {
+// Place a leading bid. Raising over a bluff calls it: the bluffer pays.
+export function applyBid(state, who, amount, bluff = false) {
   const events = [];
-  state.lanes.forEach((lane, index) => {
-    const mine = lane.player;
-    const theirs = lane.warden;
-    if (!mine && !theirs) return;
-    const myPower = effectivePower(mine, theirs);
-    const theirPower = effectivePower(theirs, mine);
-    if (mine && theirs) {
-      if (myPower > theirPower) {
-        dealDamage(state, state.warden, myPower - theirPower, "warden");
-        state.stats.clashesWon += 1;
-        events.push(`${LANE_NAMES[index]}: ${mine.name} ${myPower} beats ${theirs.name} ${theirPower}`);
-      } else if (theirPower > myPower) {
-        dealDamage(state, state.player, theirPower - myPower, "player");
-        events.push(`${LANE_NAMES[index]}: ${theirs.name} ${theirPower} beats ${mine.name} ${myPower}`);
-      } else {
-        events.push(`${LANE_NAMES[index]}: ${myPower} vs ${theirPower} — both fall, no spill`);
-      }
-    } else if (mine) {
-      dealDamage(state, state.warden, myPower, "warden");
-      state.stats.clashesWon += 1;
-      events.push(`${LANE_NAMES[index]}: ${mine.name} strikes unopposed for ${myPower}`);
-    } else {
-      dealDamage(state, state.player, theirPower, "player");
-      events.push(`${LANE_NAMES[index]}: ${theirs.name} strikes unopposed for ${theirPower}`);
-    }
-    if (mine) state.player.discard.push(mine);
-    if (theirs) state.warden.discard.push(theirs);
-    lane.player = null;
-    lane.warden = null;
-  });
-  state.log = events.join(" · ") || "No lane clashed.";
+  if (state.bid.bluff && state.bid.by && state.bid.by !== who) {
+    const bluffer = state[state.bid.by];
+    const fine = Math.min(BLUFF_PENALTY, bluffer.coins);
+    bluffer.coins -= fine;
+    events.push({ type: "bluff-called", who: state.bid.by, fine });
+  }
+  state.bid = { amount, by: who, bluff };
+  state.banner = null;
   return events;
 }
 
-export function startPlayerTurn(state) {
+export function canPlay(state, card) {
+  if (state.phase !== "your-move") return { ok: false, reason: "Wait for the gavel" };
+  const { bid, you } = state;
+  switch (card.kind) {
+    case "bid":
+      if (card.value <= bid.amount) return { ok: false, reason: `Must beat ${bid.amount}` };
+      if (card.value > you.coins) return { ok: false, reason: "Not enough coins" };
+      return { ok: true };
+    case "bluff":
+      if (bid.amount > you.coins) return { ok: false, reason: "Not enough coins" };
+      return { ok: true };
+    case "sniper":
+      if (bid.by !== "vex") return { ok: false, reason: "Nothing to steal" };
+      if (bid.amount + SNIPER_MARKUP > you.coins) return { ok: false, reason: "Not enough coins" };
+      return { ok: true };
+    case "fold":
+      return { ok: true };
+    case "appraise":
+      if (state.appraised) return { ok: false, reason: "Already appraised" };
+      return { ok: true };
+    default:
+      return { ok: false, reason: "Unknown card" };
+  }
+}
+
+// Play one of your hand cards. Returns { ok, events, vexToMove }.
+export function playerPlay(state, index) {
+  const card = state.you.hand[index];
+  if (!card) return { ok: false, events: [] };
+  const check = canPlay(state, card);
+  if (!check.ok) return { ok: false, reason: check.reason, events: [] };
+  state.you.hand.splice(index, 1);
+  const events = [];
+
+  if (card.kind === "appraise") {
+    state.appraised = true;
+    drawCards(state.you, 1);
+    events.push({ type: "appraise", trueVal: currentLot(state).trueVal });
+    return { ok: true, events, vexToMove: false };
+  }
+  if (card.kind === "fold") {
+    state.you.coins += 2;
+    drawCards(state.you, 2);
+    events.push({ type: "fold-card" });
+    settleLot(state, state.bid.by, events);
+    return { ok: true, events, vexToMove: false };
+  }
+  if (card.kind === "sniper") {
+    const price = state.bid.amount + SNIPER_MARKUP;
+    events.push({ type: "snipe", who: "you", price });
+    settleLot(state, "you", events, price);
+    return { ok: true, events, vexToMove: false };
+  }
+  const amount = card.kind === "bluff" ? state.bid.amount + BLUFF_BONUS : card.value;
+  events.push(...applyBid(state, "you", amount, card.kind === "bluff"));
+  events.push({ type: card.kind === "bluff" ? "bluff" : "bid", who: "you", amount });
+  drawCards(state.you, 1);
+  state.phase = "vex-thinking";
+  return { ok: true, events, vexToMove: true };
+}
+
+// Plain fold: Madame Vex takes the lot at her current bid (or it passes).
+export function playerFold(state) {
+  if (state.phase !== "your-move") return { ok: false, events: [] };
+  const events = [{ type: "fold", who: "you" }];
+  settleLot(state, state.bid.by, events);
+  return { ok: true, events, vexToMove: false };
+}
+
+// --- settling ---------------------------------------------------------------
+
+// The gavel falls. Winner pays the bid (bluffs pay BLUFF_BONUS less),
+// the true value is revealed, profit or overpay goes on the banner.
+export function settleLot(state, winner, events = [], forcedPrice = null) {
+  const lot = currentLot(state);
+  if (!winner) {
+    lot.soldTo = "none";
+    lot.price = 0;
+    state.banner = { tone: "pass", text: `UNSOLD — ${lot.name} passes. True value ${lot.trueVal}.` };
+    events.push({ type: "unsold" });
+  } else {
+    const shown = forcedPrice ?? state.bid.amount;
+    const price = forcedPrice ?? (state.bid.bluff ? Math.max(0, shown - BLUFF_BONUS) : shown);
+    const player = state[winner];
+    player.coins -= price;
+    player.collection.push(state.round);
+    lot.soldTo = winner;
+    lot.price = price;
+    const diff = lot.trueVal - price;
+    const who = winner === "you" ? "YOU" : "MADAME VEX";
+    const verdict = diff > 0 ? `PROFIT +${diff}` : diff < 0 ? `OVERPAID ${diff}` : "BREAK EVEN";
+    state.banner = {
+      tone: winner === "you" ? (diff >= 0 ? "good" : "bad") : (diff >= 0 ? "bad" : "good"),
+      text: `SOLD to ${who} for ${price} — value ${lot.trueVal} · ${verdict}`,
+    };
+    events.push({ type: "sold", who: winner, price, trueVal: lot.trueVal, diff });
+  }
+  state.phase = "sold";
+  state.log.push(state.banner.text);
+  return events;
+}
+
+// Advance after the sold banner: refill hands, reset the bid, or end.
+export function nextLot(state) {
   state.round += 1;
-  state.phase = "player";
-  state.suitsPlayedThisTurn = [];
-  state.banner = "";
-  state.player.maxEnergy = energyForRound(state.round);
-  state.player.energy = state.player.maxEnergy;
-  drawCards(state, state.player, 2);
-  drawCards(state, state.warden, 1);
-  state.log = `Round ${state.round}. The Warden's intent is face-up — counter it.`;
+  state.bid = { amount: 0, by: null, bluff: false };
+  state.appraised = false;
+  state.vexAppraised = false;
+  if (state.round >= TOTAL_LOTS) {
+    state.phase = "end";
+    state.screen = "end";
+    const you = scoreOf(state, "you");
+    const vex = scoreOf(state, "vex");
+    state.winner = you > vex ? "you" : vex > you ? "vex" : "draw";
+    return { ended: true };
+  }
+  drawUp(state.you);
+  drawUp(state.vex);
+  state.phase = "your-move";
+  return { ended: false };
 }
 
-export function checkEnd(state) {
-  if (state.warden.life <= 0 && state.screen === "table") state.screen = "win";
-  else if (state.player.life <= 0 && state.screen === "table") state.screen = "loss";
-  return state.screen;
+// --- deterministic screenshot states -----------------------------------------
+
+function lot(name, icon, set, est, trueVal, soldTo = null, price = null) {
+  return { name, icon, set, est, trueVal, soldTo, price };
 }
 
-// Deterministic mid-game table for the cover screenshot: round 4,
-// lives 16 vs 11, every lane filled on both sides, intent face-up.
+const bid = (value) => ({ kind: "bid", value });
+const special = (kind) => ({ kind });
+
+// Cover: round 5 of 8, mid-auction. Crown of Embers (ROYAL, est 18) is on
+// the block, Vex leads at 12, you hold two Royals and a bluff.
 export function coverState() {
   const state = newGame(1);
-  state.screen = "table";
+  state.screen = "play";
+  state.lots = [
+    lot("Gilded Chalice", "chalice", "ROYAL", 12, 12, "you", 7),
+    lot("Star Sapphire", "gem", "GEM", 16, 16, "vex", 13),
+    lot("Moonstone Mask", "mask", "GEM", 11, 11, "vex", 8),
+    lot("Sceptre of the Ninth King", "sceptre", "ROYAL", 15, 14, "you", 9),
+    lot("Crown of Embers", "crown", "ROYAL", 18, 19),
+    lot("Clock That Ticks Backwards", "clock", "TIME", 17, 15),
+    lot("Jade Egg of Lian", "egg", "GEM", 13, 14),
+    lot("Chart of Drowned Isles", "map", "SEA", 10, 9),
+  ];
   state.round = 4;
-  state.player.life = 16;
-  state.player.shield = 3;
-  state.warden.life = 11;
-  state.player.energy = 4;
-  state.player.maxEnergy = 6;
-  state.player.hand = [
-    freshCard("ash-lancer", "h1"), freshCard("healing-rain", "h2"),
-    freshCard("briar-golem", "h3"), freshCard("starlight-surge", "h4"),
-    freshCard("ember-phoenix", "h5"),
-  ];
-  state.warden.hand = state.warden.hand.slice(0, 4);
-  state.lanes[0].player = freshCard("magma-brute", "l0p");
-  state.lanes[0].warden = freshCard("w-thorn-warden", "l0w");
-  state.lanes[1].player = freshCard("tide-knight", "l1p");
-  state.lanes[1].warden = freshCard("w-ember-hound", "l1w");
-  state.lanes[2].player = freshCard("star-acolyte", "l2p");
-  state.lanes[2].player.bonus = 2;
-  state.lanes[2].warden = freshCard("w-drown-witch", "l2w");
-  state.intent = [
-    { card: freshCard("w-furnace-ogre", "i1"), lane: 0 },
-    { card: freshCard("w-ash-volley", "i2"), lane: -1 },
-  ];
-  state.banner = "KINDLE! Second Star card: +2 power";
-  state.log = "Round 4 — counter the Warden's face-up intent, then end turn to clash.";
-  state.stats = { played: 9, kindles: 2, clashesWon: 4, damageDealt: 9, damageTaken: 4 };
+  state.you.coins = 34;
+  state.you.collection = [0, 3];
+  state.you.hand = [bid(7), bid(9), bid(12), bid(16), special("bluff")];
+  state.vex.coins = 29;
+  state.vex.collection = [1, 2];
+  state.vex.hand = [bid(5), bid(10), bid(14), special("sniper"), special("appraise")];
+  state.bid = { amount: 12, by: "vex", bluff: false };
+  state.phase = "your-move";
+  state.banner = { tone: "good", text: "SOLD to YOU for 9 — value 14 · PROFIT +5" };
   return state;
 }
 
 export function endState(won) {
   const state = coverState();
-  state.screen = won ? "win" : "loss";
-  state.warden.life = won ? 0 : 6;
-  state.player.life = won ? 13 : 0;
-  state.round = won ? 7 : 8;
+  const rest = won
+    ? [["you", 14], ["vex", 16], ["you", 10], ["vex", 6]]   // Crown, Clock, Egg, Chart
+    : [["vex", 13], ["you", 17], ["vex", 11], ["you", 12]];
+  rest.forEach(([winner, price], i) => {
+    const idx = 4 + i;
+    state.lots[idx].soldTo = winner;
+    state.lots[idx].price = price;
+    state[winner].collection.push(idx);
+    state[winner].coins -= price;
+  });
+  state.round = TOTAL_LOTS;
+  state.bid = { amount: 0, by: null, bluff: false };
+  state.phase = "end";
+  state.screen = "end";
+  state.winner = won ? "you" : "vex";
+  state.banner = null;
   return state;
 }
