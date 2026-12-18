@@ -1,4 +1,4 @@
-# Gavel & Gold — Midnight Auction Duel
+# Gavel & Gold — 8-Lot Auction Duel (40 coins · 5-card hands · +10 sets)
 
 [![make.fun · best-card-game-20261218-0000](https://make.fun/badge/best-card-game-20261218-0000.svg)](https://make.fun/bounty/best-card-game-20261218-0000?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
 [![rank](https://make.fun/badge/best-card-game-20261218-0000/anggadewa733/emberfall-card-duel/rank.svg)](https://make.fun/bounty/best-card-game-20261218-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-card-game-20261218-0000)
@@ -7,9 +7,12 @@
 Entered in the [make.fun best card game bounty](https://make.fun/bounty/best-card-game-20261218-0000).
 
 A complete, original auction-duel card game that runs in the browser from
-its own files. Eight lots go under the hammer at a midnight auction. You
-and Madame Vex each hold 40 coins and five bid cards — her hand is face-up,
-so the only secret is how much she wants the crown.
+its own files. **Scope: 8 lots · 40 coins each · 5-card hands, both
+face-up · set of 3 = +10 · score = coins + collection value.** Eight lots
+go under the hammer at a midnight auction; the bid panel always shows
+`BID vs EST VALUE` with the margin, plus Madame Vex's intent (she
+overpays for ROYAL lots, blocks your set completions, and her top card
+is on the table) — the only secret is how much she wants the crown.
 
 ![Mid-auction: Crown of Embers on the block, Vex bidding 12, both hands face-up](screenshots/1-cover.jpg)
 

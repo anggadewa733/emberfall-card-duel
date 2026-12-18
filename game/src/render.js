@@ -5,7 +5,8 @@
 
 import { SET_BONUS, SPECIALS, cardLabel, iconSvg } from "./cards.js";
 import {
-  TOTAL_LOTS, canPlay, collectionValue, currentLot, scoreOf, setCounts,
+  HAND_SIZE, START_COINS, TOTAL_LOTS, canPlay, collectionValue, currentLot,
+  scoreOf, setCounts,
 } from "./state.js";
 
 const GAVEL = `<svg class="gavel" viewBox="0 0 100 100" aria-hidden="true">
@@ -81,19 +82,47 @@ function lotCard(state) {
   </div>`;
 }
 
+// Rival intent, readable at a glance: what Vex wants from this lot (the
+// same obsessions ai.js prices in) plus the strongest card she is holding
+// face-up, so her next move is never a mystery.
+function vexIntent(state) {
+  const lot = state.lots[Math.min(state.round, TOTAL_LOTS - 1)];
+  const hers = setCounts(state, "vex")[lot.set] || 0;
+  const yours = setCounts(state, "you")[lot.set] || 0;
+  const want = hers === 2 ? `completes her ${lot.set} SET +${SET_BONUS} — she pays up`
+    : yours === 2 ? `blocks your ${lot.set} SET — spite bidding`
+    : lot.set === "ROYAL" ? "ROYAL lot — she overpays for crowns"
+    : "value bidder — folds past the estimate";
+  const topBid = Math.max(0, ...state.vex.hand
+    .filter((c) => c.kind === "bid").map((c) => c.value));
+  const specials = state.vex.hand
+    .filter((c) => c.kind !== "bid").map((c) => SPECIALS[c.kind].label);
+  const holding = [`top card ${topBid}`, ...specials].join(" · ");
+  return `<div class="vex-intent"><b>VEX INTENT:</b> ${want}<br>
+    <span>her hand: ${holding} · ${state.vex.coins} coins</span></div>`;
+}
+
 function bidPanel(state) {
   const { bid, phase } = state;
+  const lot = state.lots[Math.min(state.round, TOTAL_LOTS - 1)];
+  const value = state.appraised ? lot.trueVal : lot.est;
+  const valueWord = state.appraised ? "TRUE VALUE" : "EST VALUE";
   let headline;
   if (phase === "sold") headline = `<div class="bid-who sold-word">SOLD</div>`;
   else if (bid.by === "vex") headline = `<div class="bid-who vex">MADAME VEX BIDS</div><div class="bid-amount">${bid.amount}</div>`;
   else if (bid.by === "you") headline = `<div class="bid-who you">YOU LEAD AT</div><div class="bid-amount">${bid.amount}</div>`;
   else headline = `<div class="bid-who">NO BID YET</div><div class="bid-amount">0</div>`;
+  const margin = value - bid.amount;
+  const versus = phase === "sold" ? ""
+    : `<div class="bid-versus">BID <b>${bid.amount}</b> vs ${valueWord} <b>${value}</b>
+       <span>(${margin >= 0 ? "+" : ""}${margin} margin)</span></div>`;
   const sub = phase === "vex-thinking" ? "Vex is deciding…"
     : phase === "sold" ? "the gavel has fallen"
-    : bid.by === "vex" ? "beat it, bluff it, snipe it — or fold"
+    : bid.by === "vex" ? `beat ${bid.amount}, bluff +5, snipe at ${bid.amount + 2} — or fold`
     : "name your price";
   return `<div class="bid-panel ${phase === "sold" ? "slammed" : ""}">
-    ${GAVEL}${headline}<div class="bid-sub">${sub}</div>
+    ${GAVEL}${headline}${versus}<div class="bid-sub">${sub}</div>
+    ${phase === "sold" ? "" : vexIntent(state)}
   </div>`;
 }
 
@@ -117,9 +146,10 @@ function playerPanel(state, who) {
   return `<section class="panel ${who}-panel">
     <div class="panel-head">
       <span class="panel-name ${who}">${name}</span>
-      ${coinDisc(state[who].coins)}
-      <span class="score">SCORE <b>${scoreOf(state, who)}</b></span>
-      <span class="goods">collection ${collectionValue(state, who)} · deck ${state[who].deck.length}</span>
+      ${coinDisc(state[who].coins)}<span class="coins-word">COINS</span>
+      <span class="score">SCORE <b>${scoreOf(state, who)}</b>
+        <small>= ${state[who].coins} coins + ${collectionValue(state, who)} collection</small></span>
+      <span class="goods">deck ${state[who].deck.length} cards</span>
       ${setProgress(state, who)}
     </div>
     <div class="collection">${collectionChips(state, who)}</div>
@@ -136,6 +166,9 @@ function table(state) {
       <div class="round-pill">ROUND ${Math.min(state.round + 1, TOTAL_LOTS)}/${TOTAL_LOTS}</div>
       <div class="scoreboard"><span class="you">YOU ${youScore}</span><span class="dash">—</span><span class="vex">${vexScore} VEX</span></div>
     </header>
+    <div class="scope-strip"><b>${TOTAL_LOTS} LOTS</b> · <b>${START_COINS} COINS</b> EACH ·
+      <b>${HAND_SIZE}-CARD</b> HANDS, FACE-UP · SET OF 3 = <b>+${SET_BONUS}</b> ·
+      SCORE = COINS + COLLECTION VALUE</div>
     ${playerPanel(state, "vex")}
     ${banner(state)}
     <section class="stage">
@@ -155,8 +188,13 @@ function titleOverlay() {
     <div class="overlay-card">
       <div class="overlay-kicker">THE MIDNIGHT AUCTION</div>
       <h1>GAVEL <span>&amp;</span> GOLD</h1>
-      <p class="overlay-sub">Eight lots. Forty coins each. Madame Vex bids against you —
-      and she cannot resist a crown.</p>
+      <p class="overlay-sub">Madame Vex bids against you — and she cannot resist a crown.</p>
+      <div class="scope-chips">
+        <span><b>${TOTAL_LOTS}</b>LOTS</span>
+        <span><b>${START_COINS}</b>COINS EACH</span>
+        <span><b>${HAND_SIZE}</b>CARDS, FACE-UP</span>
+        <span><b>+${SET_BONUS}</b>PER SET OF 3</span>
+      </div>
       <ul class="rules">
         <li><b>Number card = your bid.</b> Beat her price or fold the lot.</li>
         <li><b>Score = coins + collection value.</b> Three of a set: <b>+${SET_BONUS}</b>.</li>

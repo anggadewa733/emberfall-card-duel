@@ -31,7 +31,7 @@ function render() {
   if (!testMode) {
     document.title = state.screen === "play"
       ? `Gavel & Gold — lot ${Math.min(state.round + 1, 8)}/8 · you ${scoreOf(state, "you")} vs vex ${scoreOf(state, "vex")}`
-      : "Gavel & Gold — Midnight Auction Duel";
+      : "Gavel & Gold — 8-Lot Auction Duel · 40 Coins · 5-Card Hands · +10 Sets";
   }
 }
 

@@ -40,6 +40,12 @@ button { font-family: inherit; cursor: pointer; }
 .scoreboard .you, .final-score .you { color: #2ee6c8; }
 .scoreboard .vex, .final-score .vex { color: #ff5d8f; }
 .scoreboard .dash, .final-score .dash { color: #b9a6d9; margin: 0 8px; }
+.scope-strip {
+  text-align: center; font-size: 18px; font-weight: 800; letter-spacing: 0.6px;
+  color: #b9a6d9; background: rgba(38, 18, 64, 0.55);
+  border: 1.5px solid #4a2a78; border-radius: 999px; padding: 3px 14px;
+}
+.scope-strip b { color: #ffd75e; font-size: 20px; }
 
 /* --- player panels --- */
 .panel {
@@ -63,8 +69,10 @@ button { font-family: inherit; cursor: pointer; }
   border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe89a, #f5b921 70%);
   color: #7a5200; font-size: 18px; border: 2px solid #c98f0a;
 }
+.coins-word { font-size: 15px; font-weight: 900; letter-spacing: 2px; color: #ffd75e; margin-left: -8px; }
 .score { font-size: 18px; color: #b9a6d9; font-weight: 700; }
 .score b { font-size: 30px; color: #fdf3dd; }
+.score small { font-size: 15px; font-weight: 700; color: #8d7bb5; }
 .goods { font-size: 16px; color: #b9a6d9; }
 .set-tag {
   font-size: 15px; font-weight: 900; letter-spacing: 0.5px;
@@ -152,7 +160,7 @@ button { font-family: inherit; cursor: pointer; }
   background: rgba(38, 18, 64, 0.85); border: 3px solid #a12c5e;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
 }
-.gavel { width: 82px; height: 82px; color: #ffd75e; transform-origin: 70% 80%; }
+.gavel { width: 54px; height: 54px; color: #ffd75e; transform-origin: 70% 80%; }
 .bid-panel.slammed .gavel { animation: slam 0.45s ease-in; }
 @keyframes slam {
   0% { transform: rotate(-38deg); } 55% { transform: rotate(6deg); }
@@ -162,8 +170,22 @@ button { font-family: inherit; cursor: pointer; }
 .bid-who.vex { color: #ff5d8f; }
 .bid-who.you { color: #2ee6c8; }
 .bid-who.sold-word { font-size: 60px; color: #ffd75e; letter-spacing: 4px; }
-.bid-amount { font-size: 104px; font-weight: 900; line-height: 1; color: #fdf3dd; }
+.bid-amount { font-size: 88px; font-weight: 900; line-height: 1; color: #fdf3dd; }
+.bid-versus {
+  font-size: 21px; font-weight: 900; letter-spacing: 0.4px; color: #d9c8ff;
+  background: #1a0d30; border: 1.5px solid #6b4a9e; border-radius: 999px;
+  padding: 3px 16px; margin: 4px 0 2px; white-space: nowrap;
+}
+.bid-versus b { color: #2ee6c8; font-size: 24px; }
+.bid-versus span { color: #ffd75e; }
 .bid-sub { font-size: 17px; color: #b9a6d9; font-weight: 700; }
+.vex-intent {
+  margin-top: 8px; font-size: 16.5px; line-height: 1.35; font-weight: 700;
+  color: #ffe3ee; background: rgba(92, 18, 48, 0.55);
+  border: 1.5px solid #a12c5e; border-radius: 12px; padding: 6px 12px;
+}
+.vex-intent b { color: #ff5d8f; letter-spacing: 0.5px; }
+.vex-intent span { color: #d9c8ff; font-size: 15px; }
 .queue {
   flex: 1; display: flex; flex-direction: column;
   background: rgba(38, 18, 64, 0.72); border: 2px solid #4a2a78;
@@ -208,6 +230,13 @@ button { font-family: inherit; cursor: pointer; }
 .overlay-card h1.win { color: #2ee6c8; }
 .overlay-card h1.loss { color: #ff5d8f; }
 .overlay-sub { font-size: 20px; color: #e8dcff; line-height: 1.4; }
+.scope-chips { display: flex; gap: 10px; justify-content: center; margin: 16px 0 2px; flex-wrap: wrap; }
+.scope-chips span {
+  display: flex; flex-direction: column; align-items: center; min-width: 150px;
+  background: #1a0d30; border: 2px solid #ffd75e; border-radius: 14px;
+  padding: 8px 16px; font-size: 14px; font-weight: 900; letter-spacing: 1.5px; color: #b9a6d9;
+}
+.scope-chips b { font-size: 44px; line-height: 1.05; color: #ffd75e; letter-spacing: 0; }
 .rules {
   list-style: none; text-align: left; margin: 18px auto 4px;
   display: grid; grid-template-columns: 1fr 1fr; gap: 0 34px;
